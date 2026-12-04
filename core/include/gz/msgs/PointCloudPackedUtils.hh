@@ -137,6 +137,11 @@ inline void InitPointCloudPacked(msgs::PointCloudPacked &_msg,
 ///
 /// And then access it through iterA[0] or *iterA.
 ///
+/// If the message layout is inconsistent with its data buffer (for example,
+/// point_step is zero or does not divide the size of data, or the field
+/// offset does not fit inside a point), the iterator compares equal to
+/// End() and an iteration loop over it does not run.
+///
 /// For iterating over RGBA, you can access each element as uint8_t:
 ///
 /// \code{.cpp}
