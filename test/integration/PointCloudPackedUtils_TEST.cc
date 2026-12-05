@@ -316,3 +316,109 @@ TEST(PointCloudPackedUtilsTest, SizeOfPointField)
   EXPECT_EQ(4, sizeOfPointField(PointCloudPacked::Field::FLOAT32));
   EXPECT_EQ(8, sizeOfPointField(PointCloudPacked::Field::FLOAT64));
 }
+
+/////////////////////////////////////////////////
+TEST(PointCloudPackedUtilsTest, InvalidPointCloudLayouts)
+{
+  // A field whose offset lies beyond the data buffer. Iterating it used to
+  // read and write out of bounds.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.mutable_data()->resize(pcMsg.point_step());
+    pcMsg.mutable_field(0)->set_offset(100);
+
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    EXPECT_EQ(aIter, aIter.End());
+    PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
+    EXPECT_EQ(aIterConst, aIterConst.End());
+  }
+
+  // A zero point_step would make operator++ never advance, so
+  // `it != it.End()` would loop forever.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.mutable_data()->resize(5 * pcMsg.point_step());
+    pcMsg.set_point_step(0);
+
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    EXPECT_EQ(aIter, aIter.End());
+    PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
+    EXPECT_EQ(aIterConst, aIterConst.End());
+  }
+
+  // A point_step that does not divide the data size would make operator++
+  // walk past the end of the buffer without ever reaching End().
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.mutable_data()->resize(5 * pcMsg.point_step());
+    pcMsg.set_point_step(6);
+
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    EXPECT_EQ(aIter, aIter.End());
+    PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
+    EXPECT_EQ(aIterConst, aIterConst.End());
+  }
+
+  // No data at all. The constructor used to call data().front() on an
+  // empty buffer.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    EXPECT_EQ(aIter, aIter.End());
+    PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
+    EXPECT_EQ(aIterConst, aIterConst.End());
+  }
+
+  // A field with offset + sizeof(FieldType) > point_step. The last point
+  // would read past the end of data even when the buffer holds a whole
+  // number of points.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+    // Two 16-byte points. The float at offset 14 occupies bytes 14-17 of
+    // each point, so the last point would read bytes 30-33 of a 32-byte
+    // buffer.
+    pcMsg.set_point_step(16);
+    pcMsg.mutable_field(0)->set_offset(14);
+    pcMsg.mutable_data()->resize(2 * 16);
+
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    EXPECT_EQ(aIter, aIter.End());
+    PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
+    EXPECT_EQ(aIterConst, aIterConst.End());
+  }
+}
+
+/////////////////////////////////////////////////
+TEST(PointCloudPackedUtilsTest, InvalidFieldOffsets)
+{
+  // An rgb field at an offset near UINT32_MAX. Adding the channel index
+  // to the offset must not wrap around to a small, valid-looking offset.
+  for (const uint32_t offset : {0xFFFFFFFEu, 0xFFFFFFFFu, 0x80000000u,
+      0x7FFFFFFFu, 0x7FFFFFFEu})
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"rgb", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.mutable_data()->resize(4 * pcMsg.point_step());
+    pcMsg.mutable_field(0)->set_offset(offset);
+
+    for (const char *channel : {"r", "g", "b", "a", "rgb"})
+    {
+      PointCloudPackedIterator<uint8_t> iter(pcMsg, channel);
+      EXPECT_EQ(iter, iter.End()) << channel << " @ " << offset;
+      PointCloudPackedConstIterator<uint8_t> iterConst(pcMsg, channel);
+      EXPECT_EQ(iterConst, iterConst.End()) << channel << " @ " << offset;
+    }
+  }
+}
