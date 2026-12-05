@@ -398,3 +398,27 @@ TEST(PointCloudPackedUtilsTest, InvalidPointCloudLayouts)
     EXPECT_EQ(aIterConst, aIterConst.End());
   }
 }
+
+/////////////////////////////////////////////////
+TEST(PointCloudPackedUtilsTest, InvalidFieldOffsets)
+{
+  // An rgb field at an offset near UINT32_MAX. Adding the channel index
+  // to the offset must not wrap around to a small, valid-looking offset.
+  for (const uint32_t offset : {0xFFFFFFFEu, 0xFFFFFFFFu, 0x80000000u,
+      0x7FFFFFFFu, 0x7FFFFFFEu})
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"rgb", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.mutable_data()->resize(4 * pcMsg.point_step());
+    pcMsg.mutable_field(0)->set_offset(offset);
+
+    for (const char *channel : {"r", "g", "b", "a", "rgb"})
+    {
+      PointCloudPackedIterator<uint8_t> iter(pcMsg, channel);
+      EXPECT_EQ(iter, iter.End()) << channel << " @ " << offset;
+      PointCloudPackedConstIterator<uint8_t> iterConst(pcMsg, channel);
+      EXPECT_EQ(iterConst, iterConst.End()) << channel << " @ " << offset;
+    }
+  }
+}

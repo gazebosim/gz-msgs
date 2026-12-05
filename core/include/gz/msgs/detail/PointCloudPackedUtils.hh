@@ -25,6 +25,7 @@
 
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <string>
 
 #include "gz/msgs/config.hh"
@@ -445,6 +446,16 @@ int PointCloudPackedIteratorBase<
                   << std::endl;
         return -1;
       }
+      // offset is a uint32 on the wire. Reject it before adding the channel
+      // index (0..3), so the sum can neither wrap in uint32 arithmetic nor
+      // narrow to a negative int.
+      if (fieldIter->offset() >
+          static_cast<uint32_t>(std::numeric_limits<int>::max()) - 3u)
+      {
+        std::cerr << "Field [" << _fieldName << "] has an invalid offset ["
+                  << fieldIter->offset() << "]." << std::endl;
+        return -1;
+      }
       if (_fieldName == "r")
       {
         if (this->isBigendian)
@@ -495,6 +506,14 @@ int PointCloudPackedIteratorBase<
       std::cerr << "Field [" << _fieldName << "] does not exist." << std::endl;
       return -1;
     }
+  }
+
+  if (fieldIter->offset() >
+      static_cast<uint32_t>(std::numeric_limits<int>::max()))
+  {
+    std::cerr << "Field [" << _fieldName << "] has an invalid offset ["
+              << fieldIter->offset() << "]." << std::endl;
+    return -1;
   }
 
   return fieldIter->offset();
