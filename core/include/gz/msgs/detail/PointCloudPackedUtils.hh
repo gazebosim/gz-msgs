@@ -122,12 +122,15 @@ class PointCloudPackedIteratorBase
   /// point_step and data are independent fields of the message. An empty
   /// data buffer is valid: it holds zero whole points.
   /// \param[in] _cloudMsg The PointCloudPacked to check.
+  /// \param[in] _offset The offset returned by SetField for the field,
+  ///            including the channel index for the r/g/b/a aliases.
+  ///            sizeof(FieldType) bytes are checked from this offset.
   /// \param[in] _fieldName The field to iterate upon. Its declared size
   ///            is checked, using the base rgb or rgba field for the
   ///            r/g/b/a aliases.
   /// \return True if the layout is consistent.
   private: bool LayoutIsValid(const PointCloudPacked &_cloudMsg,
-      const std::string &_fieldName) const;
+      int _offset, const std::string &_fieldName) const;
 
   /// \brief The "point_step" of the original cloud
   private: int pointStep{0};
@@ -163,7 +166,7 @@ PointCloudPackedIteratorBase<
         const std::string &_fieldName)
 {
   int offset = this->SetField(_cloudMsg, _fieldName);
-  if ((offset >= 0) && !this->LayoutIsValid(_cloudMsg, _fieldName))
+  if ((offset >= 0) && !this->LayoutIsValid(_cloudMsg, offset, _fieldName))
   {
     offset = -1;
   }
@@ -190,10 +193,6 @@ PointCloudPackedIteratorBase<
         static_cast<uint64_t>(this->pointStep);
     this->dataEnd = reinterpret_cast<QualifiedFieldType *>(
         this->dataChar + points * static_cast<uint64_t>(this->pointStep));
-    if (points == 0)
-    {
-      this->data = this->dataEnd;
-    }
   }
 }
 
@@ -211,6 +210,7 @@ bool PointCloudPackedIteratorBase<
     PointCloudType,
     DerivedClass>::LayoutIsValid(
         const PointCloudPacked &_cloudMsg,
+        int _offset,
         const std::string &_fieldName) const
 {
   // point_step is a uint32 on the wire. A zero point_step would make
@@ -246,20 +246,33 @@ bool PointCloudPackedIteratorBase<
     return false;
   }
 
-  // The whole declared size of the field, sizeOfPointField(datatype)
-  // times count, at the field's offset, must fit inside a single point.
-  // This covers reading an `rgba` FLOAT32 as four uint8_t through
-  // operator[], which sizeof(FieldType) of the iterator did not.
-  // The comparison is computed in uint64_t, so offsets above INT_MAX
-  // fail it too and no separate bound on the wire type is needed.
+  // An unknown datatype (proto3 keeps e.g. 99): sizeOfPointField
+  // returns -1, which wraps when multiplied in uint64_t. Reject it.
+  const int size = sizeOfPointField(fieldIter->datatype());
+  if (size <= 0)
+  {
+    return false;
+  }
+
+  // Two bounds, both computed in uint64_t, so wire offsets above
+  // INT_MAX fail them too and no separate bound on the wire type is
+  // needed:
+  // 1. the whole declared size of the field, sizeOfPointField(datatype)
+  //    times count, at the field's offset, must fit inside a single
+  //    point. This covers reading an `rgba` FLOAT32 as four uint8_t
+  //    through operator[].
+  // 2. the iterator's own type must fit inside the point from its
+  //    offset, so an iterator wider than the declared field (a float
+  //    iterator over a UINT8 field at the end of the point) cannot
+  //    read past the end of a point.
   // Together with the end truncated to whole points in the constructor,
   // this bounds every accessed byte to the data buffer, including the
   // last point.
-  const uint64_t fieldBytes =
-      static_cast<uint64_t>(sizeOfPointField(fieldIter->datatype())) *
-      static_cast<uint64_t>(fieldIter->count());
-  return static_cast<uint64_t>(fieldIter->offset()) + fieldBytes <=
-         static_cast<uint64_t>(this->pointStep);
+  const uint64_t step = static_cast<uint64_t>(this->pointStep);
+  return static_cast<uint64_t>(fieldIter->offset()) +
+      static_cast<uint64_t>(size) *
+      static_cast<uint64_t>(fieldIter->count()) <= step &&
+      static_cast<uint64_t>(_offset) + sizeof(FieldType) <= step;
 }
 
 //////////////////////////////////////////////////

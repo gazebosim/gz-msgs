@@ -417,6 +417,55 @@ TEST(PointCloudPackedUtilsTest, InvalidPointCloudLayouts)
     PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
     EXPECT_EQ(aIterConst, aIterConst.End());
   }
+
+  // count = 0 makes the declared size zero, so a field at the last byte
+  // of a point passed the check and the reads went past the buffer.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.set_point_step(4);
+    pcMsg.mutable_field(0)->set_count(0);
+    pcMsg.mutable_field(0)->set_offset(3);
+    pcMsg.mutable_data()->resize(4);
+
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    EXPECT_EQ(aIter, aIter.End());
+    PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
+    EXPECT_EQ(aIterConst, aIterConst.End());
+  }
+
+  // An unknown datatype (proto3 keeps e.g. 99): sizeOfPointField
+  // returns -1, which wrapped when multiplied in uint64_t.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.mutable_data()->resize(pcMsg.point_step());
+    pcMsg.mutable_field(0)->set_datatype(
+        static_cast<PointCloudPacked::Field::DataType>(99));
+
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    EXPECT_EQ(aIter, aIter.End());
+    PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
+    EXPECT_EQ(aIterConst, aIterConst.End());
+  }
+
+  // A float iterator over a UINT8 field at the end of the point: the
+  // declared size fits, but sizeof(FieldType) of the iterator does not.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"y", PointCloudPacked::Field::UINT8}});
+    pcMsg.set_point_step(4);
+    pcMsg.mutable_field(0)->set_offset(3);
+    pcMsg.mutable_data()->resize(4);
+
+    PointCloudPackedIterator<float> yIter(pcMsg, "y");
+    EXPECT_EQ(yIter, yIter.End());
+    PointCloudPackedConstIterator<float> yIterConst(pcMsg, "y");
+    EXPECT_EQ(yIterConst, yIterConst.End());
+  }
 }
 
 /////////////////////////////////////////////////
