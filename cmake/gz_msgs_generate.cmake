@@ -200,7 +200,7 @@ endfunction()
 
 # Options:
 # One value arguments:
-#   TARGET              - Target (static library) to create
+#   TARGET              - Target (shared library) to create
 #   PROTO_PACKAGE       - Protobuf package the file belongs to (e.g. "gz.msgs")
 #   MSGS_GEN_SCRIPT     - Location of the message generator script
 #   PYTHON_INTERPRETER  - Target or path to the python interpreter used
