@@ -103,7 +103,9 @@ TEST(PointCloudPackedUtilsTest, MultipleFields)
 {
   PointCloudPacked pcMsg;
 
-  InitPointCloudPacked(pcMsg, "my_new_frame", false,
+  // Align every field, so that the multi byte fields can be accessed on
+  // platforms that fault on unaligned access, such as armhf.
+  InitPointCloudPacked(pcMsg, "my_new_frame", true,
       {{"x", PointCloudPacked::Field::INT8},
        {"y", PointCloudPacked::Field::UINT8},
        {"z", PointCloudPacked::Field::INT16},
@@ -119,12 +121,12 @@ TEST(PointCloudPackedUtilsTest, MultipleFields)
   EXPECT_EQ(1u, pcMsg.field(0).count());
 
   EXPECT_EQ("y", pcMsg.field(1).name());
-  EXPECT_EQ(1u, pcMsg.field(1).offset());
+  EXPECT_EQ(sizeof(size_t), pcMsg.field(1).offset());
   EXPECT_EQ(PointCloudPacked::Field::UINT8, pcMsg.field(1).datatype());
   EXPECT_EQ(1u, pcMsg.field(1).count());
 
   EXPECT_EQ("z", pcMsg.field(2).name());
-  EXPECT_EQ(2u, pcMsg.field(2).offset());
+  EXPECT_EQ(2 * sizeof(size_t), pcMsg.field(2).offset());
   EXPECT_EQ(PointCloudPacked::Field::INT16, pcMsg.field(2).datatype());
   EXPECT_EQ(1u, pcMsg.field(2).count());
 
@@ -138,7 +140,7 @@ TEST(PointCloudPackedUtilsTest, MultipleFields)
   PointCloudPackedIterator<uint16_t> rIter(pcMsg, "r");
   PointCloudPackedIterator<int32_t> sIter(pcMsg, "s");
   PointCloudPackedIterator<uint32_t> tIter(pcMsg, "t");
-  PointCloudPackedIterator<float> uIter(pcMsg, "u");
+  PointCloudPackedIterator<double> uIter(pcMsg, "u");
 
   EXPECT_NE(xIter, xIter.End());
   EXPECT_NE(yIter, yIter.End());
@@ -183,7 +185,7 @@ TEST(PointCloudPackedUtilsTest, MultipleFields)
   PointCloudPackedConstIterator<uint16_t> rIterConst(pcMsg, "r");
   PointCloudPackedConstIterator<int32_t> sIterConst(pcMsg, "s");
   PointCloudPackedConstIterator<uint32_t> tIterConst(pcMsg, "t");
-  PointCloudPackedConstIterator<float> uIterConst(pcMsg, "u");
+  PointCloudPackedConstIterator<double> uIterConst(pcMsg, "u");
 
   EXPECT_NE(xIterConst, xIterConst.End());
   EXPECT_NE(yIterConst, yIterConst.End());
