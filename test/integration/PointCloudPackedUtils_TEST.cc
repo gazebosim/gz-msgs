@@ -441,7 +441,9 @@ TEST(PointCloudPackedUtilsTest, InvalidPointCloudLayouts)
     PointCloudPacked pcMsg;
     InitPointCloudPacked(pcMsg, "my_new_frame", false,
         {{"a", PointCloudPacked::Field::FLOAT32}});
-    pcMsg.mutable_data()->resize(pcMsg.point_step());
+    pcMsg.set_point_step(8);
+    pcMsg.mutable_field(0)->set_offset(4);
+    pcMsg.mutable_data()->resize(8);
     pcMsg.mutable_field(0)->set_datatype(
         static_cast<PointCloudPacked::Field::DataType>(99));
 
