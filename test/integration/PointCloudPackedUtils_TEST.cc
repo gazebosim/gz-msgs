@@ -357,11 +357,11 @@ TEST(PointCloudPackedUtilsTest, InvalidPointCloudLayouts)
     PointCloudPacked pcMsg;
     InitPointCloudPacked(pcMsg, "my_new_frame", false,
         {{"a", PointCloudPacked::Field::FLOAT32}});
-    pcMsg.mutable_data()->resize(5 * pcMsg.point_step());
-    pcMsg.set_point_step(6);
+    pcMsg.mutable_data()->resize(28);
+    pcMsg.set_point_step(8);
 
-    // 20 bytes with point_step 6: three whole points and four trailing
-    // bytes.
+    // 28 bytes with point_step 8: three whole points and four trailing
+    // bytes. A step of 8 keeps every float aligned.
     const auto pointCount = static_cast<int>(
         pcMsg.data().size() / pcMsg.point_step());
     int count{0};
