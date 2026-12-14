@@ -318,3 +318,225 @@ TEST(PointCloudPackedUtilsTest, SizeOfPointField)
   EXPECT_EQ(4, sizeOfPointField(PointCloudPacked::Field::FLOAT32));
   EXPECT_EQ(8, sizeOfPointField(PointCloudPacked::Field::FLOAT64));
 }
+
+/////////////////////////////////////////////////
+TEST(PointCloudPackedUtilsTest, InvalidPointCloudLayouts)
+{
+  // A field whose offset lies beyond the data buffer. Iterating it used to
+  // read and write out of bounds.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.mutable_data()->resize(pcMsg.point_step());
+    pcMsg.mutable_field(0)->set_offset(100);
+
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    EXPECT_EQ(aIter, aIter.End());
+    PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
+    EXPECT_EQ(aIterConst, aIterConst.End());
+  }
+
+  // A zero point_step would make operator++ never advance, so
+  // `it != it.End()` would loop forever.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.mutable_data()->resize(5 * pcMsg.point_step());
+    pcMsg.set_point_step(0);
+
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    EXPECT_EQ(aIter, aIter.End());
+    PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
+    EXPECT_EQ(aIterConst, aIterConst.End());
+  }
+
+  // A data buffer that is not a whole number of points: only whole points
+  // are iterated, and a count based loop stays inside the buffer instead
+  // of hitting a null pointer.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.mutable_data()->resize(28);
+    pcMsg.set_point_step(8);
+
+    // 28 bytes with point_step 8: three whole points and four trailing
+    // bytes. A step of 8 keeps every float aligned.
+    const auto pointCount = static_cast<int>(
+        pcMsg.data().size() / pcMsg.point_step());
+    int count{0};
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    for (; count < pointCount; ++count, ++aIter)
+    {
+      EXPECT_EQ(0, *aIter);
+    }
+    EXPECT_EQ(3, count);
+    EXPECT_EQ(aIter, aIter.End());
+  }
+
+  // No data at all. An empty cloud is valid: it holds zero points, the
+  // iterator compares equal to End(), and a count based loop over
+  // `data.size() / point_step` points does not run. The constructor used
+  // to call data().front() on an empty buffer.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+
+    const auto pointCount = static_cast<int>(
+        pcMsg.data().size() / pcMsg.point_step());
+    int count{0};
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    for (; count < pointCount; ++count, ++aIter)
+    {
+      FAIL() << "empty cloud must not iterate";
+    }
+    EXPECT_EQ(0, count);
+    EXPECT_EQ(aIter, aIter.End());
+    PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
+    EXPECT_EQ(aIterConst, aIterConst.End());
+  }
+
+  // A field whose declared size does not fit inside a point: the FLOAT32
+  // at offset 14 needs bytes 14-17 of a 16-byte point, so the last point
+  // would read past the end of data even when the buffer holds a whole
+  // number of points.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+    // Two 16-byte points. The float at offset 14 occupies bytes 14-17 of
+    // each point, so the last point would read bytes 30-33 of a 32-byte
+    // buffer.
+    pcMsg.set_point_step(16);
+    pcMsg.mutable_field(0)->set_offset(14);
+    pcMsg.mutable_data()->resize(2 * 16);
+
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    EXPECT_EQ(aIter, aIter.End());
+    PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
+    EXPECT_EQ(aIterConst, aIterConst.End());
+  }
+
+  // count = 0 makes the declared size zero, so a field at the last byte
+  // of a point passed the check and the reads went past the buffer.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.set_point_step(4);
+    pcMsg.mutable_field(0)->set_count(0);
+    pcMsg.mutable_field(0)->set_offset(3);
+    pcMsg.mutable_data()->resize(4);
+
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    EXPECT_EQ(aIter, aIter.End());
+    PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
+    EXPECT_EQ(aIterConst, aIterConst.End());
+  }
+
+  // An unknown datatype (proto3 keeps e.g. 99): sizeOfPointField
+  // returns -1, which wrapped when multiplied in uint64_t.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.set_point_step(8);
+    pcMsg.mutable_field(0)->set_offset(4);
+    pcMsg.mutable_data()->resize(8);
+    pcMsg.mutable_field(0)->set_datatype(
+        static_cast<PointCloudPacked::Field::DataType>(99));
+
+    PointCloudPackedIterator<float> aIter(pcMsg, "a");
+    EXPECT_EQ(aIter, aIter.End());
+    PointCloudPackedConstIterator<float> aIterConst(pcMsg, "a");
+    EXPECT_EQ(aIterConst, aIterConst.End());
+  }
+
+  // A float iterator over a UINT8 field at the end of the point: the
+  // declared size fits, but sizeof(FieldType) of the iterator does not.
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"y", PointCloudPacked::Field::UINT8}});
+    pcMsg.set_point_step(4);
+    pcMsg.mutable_field(0)->set_offset(3);
+    pcMsg.mutable_data()->resize(4);
+
+    PointCloudPackedIterator<float> yIter(pcMsg, "y");
+    EXPECT_EQ(yIter, yIter.End());
+    PointCloudPackedConstIterator<float> yIterConst(pcMsg, "y");
+    EXPECT_EQ(yIterConst, yIterConst.End());
+  }
+}
+
+/////////////////////////////////////////////////
+TEST(PointCloudPackedUtilsTest, InvalidFieldOffsets)
+{
+  // An rgb field at an offset near UINT32_MAX. Adding the channel index
+  // to the offset must not wrap around to a small, valid-looking offset.
+  for (const uint32_t offset : {0xFFFFFFFEu, 0xFFFFFFFFu, 0x80000000u,
+      0x7FFFFFFFu, 0x7FFFFFFEu})
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"rgb", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.mutable_data()->resize(4 * pcMsg.point_step());
+    pcMsg.mutable_field(0)->set_offset(offset);
+
+    for (const char *channel : {"r", "g", "b", "a", "rgb"})
+    {
+      PointCloudPackedIterator<uint8_t> iter(pcMsg, channel);
+      EXPECT_EQ(iter, iter.End()) << channel << " @ " << offset;
+      PointCloudPackedConstIterator<uint8_t> iterConst(pcMsg, channel);
+      EXPECT_EQ(iterConst, iterConst.End()) << channel << " @ " << offset;
+    }
+  }
+}
+
+/////////////////////////////////////////////////
+TEST(PointCloudPackedUtilsTest, DeclaredFieldSizes)
+{
+  // A field ending exactly at the end of the point must iterate. An
+  // `rgb` FLOAT32 field may be read as four uint8_t through operator[].
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"rgb", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.mutable_data()->resize(2 * pcMsg.point_step());
+
+    // rgb is one FLOAT32 field at offset 0 of a 4-byte point:
+    // 0 + 4 <= 4.
+    PointCloudPackedIterator<uint8_t> rgbIter(pcMsg, "rgb");
+    EXPECT_NE(rgbIter, rgbIter.End());
+    int count{0};
+    for (; count < 2; ++count, ++rgbIter)
+    {
+      EXPECT_EQ(0, rgbIter[0]);
+      EXPECT_EQ(0, rgbIter[3]);
+    }
+    EXPECT_EQ(2, count);
+  }
+
+  // The declared size is sizeOfPointField(datatype) * count, not
+  // sizeof(FieldType) of the iterator. A count-2 FLOAT32 field needs 8
+  // bytes: at offset 0 of a 12-byte point it iterates, while at offset 5
+  // it does not fit (5 + 8 > 12).
+  {
+    PointCloudPacked pcMsg;
+    InitPointCloudPacked(pcMsg, "my_new_frame", false,
+        {{"a", PointCloudPacked::Field::FLOAT32}});
+    pcMsg.mutable_field(0)->set_count(2);
+    pcMsg.set_point_step(12);
+    pcMsg.mutable_data()->resize(2 * 12);
+
+    PointCloudPackedIterator<float> okIter(pcMsg, "a");
+    EXPECT_NE(okIter, okIter.End());
+
+    pcMsg.mutable_field(0)->set_offset(5);
+    PointCloudPackedIterator<float> badIter(pcMsg, "a");
+    EXPECT_EQ(badIter, badIter.End());
+  }
+}
